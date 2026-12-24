@@ -1,0 +1,44 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "com.hghub.huangguo"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.hghub.huangguo"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = 1209
+        versionName = "1.2.0.9"
+        // 三条入口线路（按优先级），构建时注入，可用 -Pline1/-Pline2/-Pline3 覆盖。
+        //   ./gradlew assembleDebug -Pline1=https://hg.45678.eu.org ...
+        // 冷启动从第一条开始，当前线路失败自动顺延下一条；三条都失败才转手动输入。
+        buildConfigField("String", "LINE1_URL", "\"${project.findProperty("line1") ?: "https://hg.45678.eu.org"}\"")
+        buildConfigField("String", "LINE2_URL", "\"${project.findProperty("line2") ?: "https://hg1.45678.eu.org"}\"")
+        buildConfigField("String", "LINE3_URL", "\"${project.findProperty("line3") ?: "https://sp1.45678.eu.org"}\"")
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        debug {
+            debuggable = true
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+}
