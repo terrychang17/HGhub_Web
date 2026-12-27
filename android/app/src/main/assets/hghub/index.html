@@ -173,11 +173,11 @@ body[data-view="home"] footer{display:none}
 .sharegrid button .ic{font-size:19px;display:block;margin-bottom:4px} /* 1.2.0.8：分享图标同比例缩小 */
 .sharelink{background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;word-break:break-all;color:#cfcfd6}
 /* 递归分屏多视窗 */
-body[data-view="split"] .search{display:none}
-body[data-view="split"] main{max-width:100%;padding-bottom:var(--bottomnav-h)}
-#view-split{display:flex;flex-direction:column;height:calc(100vh - var(--topbar-h) - var(--page-shift) - var(--bottomnav-h));height:calc(100dvh - var(--topbar-h) - var(--page-shift) - var(--bottomnav-h))}
+body[data-view="split"] header{display:none}
+body[data-view="split"] main{max-width:100%;padding-top:0;padding-bottom:calc(var(--bottomnav-h) + 34px)}
+#view-split{display:flex;flex-direction:column;height:calc(100vh - var(--bottomnav-h) - 34px);height:calc(100dvh - var(--bottomnav-h) - 34px)}
 body:not([data-view="split"]) .split-bar{display:none}
-.split-bar{display:flex;align-items:center;gap:4px;margin-left:auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+.split-bar{display:flex;align-items:center;gap:4px;padding:5px 8px;background:transparent;border-bottom:1px solid var(--line);min-width:0;overflow-x:auto;scrollbar-width:none}
 .split-bar::-webkit-scrollbar{display:none}
 .split-bar .sbtn{background:var(--card2);border:1px solid var(--line);color:#e6e6eb;border-radius:7px;padding:4px 8px;font-size:11px;cursor:pointer;white-space:nowrap;flex-shrink:0}
 .split-bar .sbtn:hover{border-color:var(--accent)}
@@ -187,6 +187,10 @@ body.split-imm main{padding:0 !important;max-width:100%}
 body.split-imm #view-split{height:100vh;height:100dvh}
 .split-exit-imm{position:fixed;top:10px;right:10px;z-index:100;background:rgba(14,14,17,.65);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:5px 12px;font-size:12px;cursor:pointer;opacity:.5;transition:opacity .2s}
 .split-exit-imm:hover{opacity:1;border-color:var(--accent)}
+.split-browse-banner{position:fixed;left:12px;right:12px;bottom:calc(var(--bottomnav-h) + 8px);z-index:85;display:flex;align-items:center;gap:8px;padding:8px 12px;background:rgba(26,26,34,.96);border:1px solid var(--accent);border-radius:12px;font-size:12px;color:#fff;box-shadow:0 6px 20px rgba(0,0,0,.55)}
+.split-browse-banner span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.split-browse-banner button{background:var(--card2);border:1px solid var(--line);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+.split-browse-banner button.primary{background:var(--accent);border-color:var(--accent)}
 .split-root{flex:1;min-height:0;display:flex;overflow:hidden;background:#09090b}
 .split-node{display:flex;min-width:0;min-height:0;position:relative;flex:1}
 .split-node.row{flex-direction:row}
@@ -219,15 +223,6 @@ body.split-imm #view-split{height:100vh;height:100dvh}
   <div class="topbar">
     <button type="button" class="logo" id="btnLogoHome" title="返回首页">HG<b>hub</b></button> <!-- 1.2.0.8：顶部 logo 可点击，直接返回首页 -->
     <div class="search"><input id="q" placeholder="搜索短剧、作者、标签..." enterkeyhint="search"><button type="button" id="btnSearch" onclick="doSearch(document.getElementById('q').value)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16.5 16.5"/></svg>搜索</button></div>
-    <div class="split-bar" id="splitBar">
-      <button type="button" class="sbtn" onclick="resetSplitPreset(1)">单格</button>
-      <button type="button" class="sbtn" onclick="resetSplitPreset(2,'row')">左右2</button>
-      <button type="button" class="sbtn" onclick="resetSplitPreset(2,'col')">上下2</button>
-      <button type="button" class="sbtn" onclick="resetSplitPreset(4)">4格</button>
-      <button type="button" class="sbtn" onclick="muteAllSplit(true)">全静音</button>
-      <button type="button" class="sbtn" onclick="toggleSplitImm()">⛶ 全屏</button>
-      <span class="scount" id="splitCount">1 窗</span>
-    </div>
   </div>
 </header>
 <main>
@@ -270,8 +265,25 @@ body.split-imm #view-split{height:100vh;height:100dvh}
     <div class="split-root" id="splitRoot"></div>
   </section>
   <button type="button" class="split-exit-imm" id="btnExitSplitImm" hidden onclick="toggleSplitImm(false)">✕ 恢复工具栏</button>
+  <div class="split-browse-banner" id="splitBrowseBanner" hidden>
+    <span id="splitBrowseMsg">正在为当前分屏选片，点击任意影片即载入</span>
+    <button type="button" class="primary" onclick="returnToSplit()">返回分屏</button>
+    <button type="button" onclick="exitSplitBrowse()">退出分屏</button>
+  </div>
 </main>
 <nav class="bottomnav" id="bottomNav">
+  <div class="split-bar" id="splitBar">
+    <button type="button" class="sbtn" onclick="resetSplitPreset(1)">单格</button>
+    <button type="button" class="sbtn" onclick="resetSplitPreset(2,'row')">左右2</button>
+    <button type="button" class="sbtn" onclick="resetSplitPreset(2,'col')">上下2</button>
+    <button type="button" class="sbtn" onclick="resetSplitPreset(4)">4格</button>
+    <button type="button" class="sbtn" onclick="playAllSplit()">▶ 全播</button>
+    <button type="button" class="sbtn" onclick="muteAllSplit(true)">全静音</button>
+    <button type="button" class="sbtn" onclick="unmuteAllSplit()">全出声</button>
+    <button type="button" class="sbtn" id="btnSplitAudioMode" onclick="toggleSplitAudioMode()" title="开启后每次只保留一个视窗有声（平板防暂停）">多声混音</button>
+    <button type="button" class="sbtn" onclick="toggleSplitImm()">⛶ 全屏</button>
+    <span class="scount" id="splitCount">1 窗</span>
+  </div>
   <div class="nav-row">
     <button type="button" data-view="home" class="on" onclick="showView('home')"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5 12 3l9 6.5"/><path d="M5.5 9.5V20a1 1 0 0 0 1 1H10v-5.5h4V21h3.5a1 1 0 0 0 1-1V9.5"/></svg></span>首页</button>
     <button type="button" data-view="cat" onclick="showView('cat')"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></span>分类</button>
@@ -1042,9 +1054,14 @@ async function loadRank(type){
       return;
     }
     box.innerHTML = items.map(function(v, i){
-      return '<div class="rankrow" data-id="' + v.id + '"><div class="no">' + (i + 1) + '</div>' +
+      var vid = v.id || v.video_id;
+      var favN = (v.metrics && v.metrics.collect != null) ? v.metrics.collect : v.collect_count;
+      if (vid && !findVideo(vid)){
+        feedItems.push({id: vid, title: v.title, cover: v.cover, episode_count: v.episode_count, total_episodes: v.total_episodes, collect_count: favN, score: v.score});
+      }
+      return '<div class="rankrow" data-id="' + vid + '"><div class="no">' + (i + 1) + '</div>' +
         coverImg(v.cover, '', v.title) +
-        '<div><h4>' + esc(v.title || '') + '</h4><p>' + ic('star') + ' ' + fmtN(v.collect_count) + ' · ' + (v.episode_count || v.total_episodes || '') + '集</p></div></div>'; /* 1.2.0.8：榜单去掉点赞爱心计数 */
+        '<div><h4>' + esc(v.title || '') + '</h4><p>' + ic('star') + ' ' + fmtN(favN) + ' · ' + (v.episode_count || v.total_episodes || '') + '集</p></div></div>'; /* 1.2.0.8：榜单去掉点赞爱心计数 */
     }).join('');
     bindClicks(box);
   } catch(e){ box.innerHTML = '<div class="empty">加载失败：' + esc(e.message || e) + '</div>'; }
@@ -1160,6 +1177,15 @@ async function loadHotTags(){
   } catch(e){}
 }
 async function openDetail(id){
+  if (splitBrowseMode && splitPickTargetId && splitPanes[splitPickTargetId]){
+    var target = splitPickTargetId;
+    splitBrowseMode = false;
+    updateSplitBrowseBanner();
+    showView('split');
+    setActiveSplitPane(target);
+    loadSplitVideo(target, id, 1);
+    return;
+  }
   /* 详情页：点封面/标题先进详情（封面大图、文案、标签、选集），不直接播；
      点“立即播放”或某一集才进播放页。每次打开都重新拉 /api/videos/:id，
      新更新的章节打开详情就能看到。 */
@@ -1550,8 +1576,17 @@ function showView(name){
   /* 1.2.0.6：同页再点也要先关弹窗。以前同页直接 return，详情/播放弹窗开着时
      点底部导航什么都不发生，看起来像控制中心坏了；现在先关弹窗再回顶部。 */
   pauseAllSlideVideos(null); activeSlideId = null; /* 1.2.0.7：切页先停掉 feed 正在播的视频，否则播着视频切页后声音/播放还在后台跑，看起来像导航没反应 */
-  if (name !== 'split' && typeof pauseAllSplitVideos === 'function') pauseAllSplitVideos();
-  if (document.body.getAttribute('data-view') === name){ closePlayer(); window.scrollTo(0, 0); return; }
+  var prevView = document.body.getAttribute('data-view');
+  if (prevView === 'split' && name !== 'split'){
+    splitBrowseMode = true;
+    splitPickTargetId = activeSplitPaneId || (findSplitLeafIds(splitTree)[0] || null);
+    updateSplitBrowseBanner();
+    if (typeof pauseAllSplitVideos === 'function') pauseAllSplitVideos();
+  } else if (name === 'split'){
+    splitBrowseMode = false;
+    updateSplitBrowseBanner();
+  }
+  if (prevView === name){ closePlayer(); window.scrollTo(0, 0); return; }
   document.body.setAttribute('data-view', name);
   $$('#bottomNav button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-view') === name); });
   ['home', 'cat', 'rank', 'posts', 'me', 'search', 'split'].forEach(function(v){ var el = $('#view-' + v); if (el) el.hidden = (v !== name); });
@@ -1664,6 +1699,28 @@ var splitPanes = {};
 var splitPaneEls = {};
 var activeSplitPaneId = null;
 var splitPickTargetId = null;
+var splitAudioExclusive = false;
+var splitBrowseMode = false;
+function updateSplitBrowseBanner(){
+  var b = $('#splitBrowseBanner');
+  if (!b) return;
+  b.hidden = !splitBrowseMode;
+  if (splitBrowseMode && splitPickTargetId){
+    var ids = findSplitLeafIds(splitTree);
+    var idx = ids.indexOf(splitPickTargetId);
+    var label = idx >= 0 ? ('第 ' + (idx + 1) + ' 格') : '当前分屏';
+    $('#splitBrowseMsg').textContent = '正在为「' + label + '」选片 · 点击任意影片即载入';
+  }
+}
+function returnToSplit(){
+  splitBrowseMode = false;
+  updateSplitBrowseBanner();
+  showView('split');
+}
+function exitSplitBrowse(){
+  splitBrowseMode = false;
+  updateSplitBrowseBanner();
+}
 
 function newSplitLeaf(){
   var id = 'sp-' + (++splitSeq);
@@ -1728,10 +1785,42 @@ function ensurePaneEl(id){
       '</div>' +
     '</div>';
   var v = el.querySelector('video');
+  var seekPlayingSnap = null;
+  v.addEventListener('playing', function(){
+    if (!splitPanes[id]) return;
+    splitPanes[id].wasPlaying = true;
+    splitPanes[id].userPaused = false;
+  });
+  v.addEventListener('seeking', function(){
+    if (!splitPanes[id]) return;
+    splitPanes[id].userPaused = false;
+    if (seekPlayingSnap) return;
+    seekPlayingSnap = {};
+    Object.keys(splitPanes).forEach(function(k){
+      if (k === id) return;
+      var vk = splitPaneEls[k] && splitPaneEls[k].querySelector('video');
+      if (vk && !vk.paused && splitPanes[k] && splitPanes[k].videoId) seekPlayingSnap[k] = true;
+    });
+  });
+  v.addEventListener('seeked', function(){
+    var snap = seekPlayingSnap;
+    seekPlayingSnap = null;
+    if (!snap) return;
+    setTimeout(function(){
+      if (document.body.getAttribute('data-view') !== 'split') return;
+      Object.keys(snap).forEach(function(k){
+        var vk = splitPaneEls[k] && splitPaneEls[k].querySelector('video');
+        if (vk && vk.paused && splitPanes[k] && !splitPanes[k].userPaused) safePlaySplit(k);
+      });
+    }, 80);
+  });
+  v.addEventListener('click', function(){
+    if (splitPanes[id] && !v.paused && !v.seeking) splitPanes[id].userPaused = true;
+  });
   v.addEventListener('volumechange', function(){
     if (!v.muted && splitPanes[id]){
       splitPanes[id].muted = false;
-      muteOtherSplitPanes(id);
+      if (splitAudioExclusive) muteOtherSplitPanes(id);
       updatePaneHeader(id);
     }
   });
@@ -1916,12 +2005,18 @@ function muteOtherSplitPanes(keepId){
     updatePaneHeader(k);
   });
 }
+function toggleSplitAudioMode(){
+  splitAudioExclusive = !splitAudioExclusive;
+  var b = $('#btnSplitAudioMode');
+  if (b) b.textContent = splitAudioExclusive ? '单声互斥' : '多声混音';
+  toast(splitAudioExclusive ? '已切为单声互斥（每次仅一格出声，防平板暂停）' : '已切为多声混音（可多格同时出声）');
+}
 function toggleSplitMute(id){
   var p = splitPanes[id];
   var el = splitPaneEls[id];
   if (!p || !el) return;
   p.muted = !p.muted;
-  if (!p.muted) muteOtherSplitPanes(id);
+  if (!p.muted && splitAudioExclusive) muteOtherSplitPanes(id);
   var v = el.querySelector('video');
   if (v) v.muted = p.muted;
   updatePaneHeader(id);
@@ -1933,6 +2028,14 @@ function muteAllSplit(flag){
     if (v) v.muted = !!flag;
     updatePaneHeader(id);
   });
+}
+function unmuteAllSplit(){
+  if (splitAudioExclusive){
+    splitAudioExclusive = false;
+    var b = $('#btnSplitAudioMode');
+    if (b) b.textContent = '多声混音';
+  }
+  muteAllSplit(false);
 }
 function toggleSplitImm(force){
   var on = (typeof force === 'boolean') ? force : !document.body.classList.contains('split-imm');
@@ -1954,6 +2057,35 @@ function pauseAllSplitVideos(){
     }
   });
 }
+function safePlaySplit(id){
+  var p = splitPanes[id];
+  var el = splitPaneEls[id];
+  if (!p || !el || !p.videoId) return;
+  var v = el.querySelector('video');
+  if (!v) return;
+  v.play().catch(function(){
+    if (!v.muted){
+      v.muted = true;
+      p.muted = true;
+      updatePaneHeader(id);
+      v.play().catch(function(){});
+    }
+  });
+}
+function playAllSplit(){
+  var keep = activeSplitPaneId;
+  var unmutedCount = 0;
+  Object.keys(splitPanes).forEach(function(id){
+    if (splitPanes[id] && splitPanes[id].videoId && !splitPanes[id].muted) unmutedCount++;
+  });
+  if (unmutedCount > 1 && splitAudioExclusive && keep) muteOtherSplitPanes(keep);
+  Object.keys(splitPanes).forEach(function(id){
+    if (splitPanes[id] && splitPanes[id].videoId){
+      splitPanes[id].userPaused = false;
+      safePlaySplit(id);
+    }
+  });
+}
 function initSplitView(){
   if (!splitTree){
     splitTree = {type: 'split', dir: 'row', ratio: 50, a: newSplitLeaf(), b: newSplitLeaf()};
@@ -1961,8 +2093,7 @@ function initSplitView(){
   } else {
     Object.keys(splitPanes).forEach(function(id){
       var p = splitPanes[id];
-      var v = splitPaneEls[id] && splitPaneEls[id].querySelector('video');
-      if (p && p.wasPlaying && v) v.play().catch(function(){});
+      if (p && p.wasPlaying && !p.userPaused) safePlaySplit(id);
     });
   }
 }
@@ -2000,7 +2131,7 @@ function attachSplitSource(paneId, src, tried){
   var v = el.querySelector('video');
   v.muted = p.muted;
   v.defaultMuted = p.muted;
-  var line = store.get('hg_line', 'direct');
+  var line = store.get('hg_line', 'proxy');
   var url = (line === 'direct') ? src : '/proxy/m3u8?url=' + encodeURIComponent(src);
   if (window.Hls && Hls.isSupported()){
     if (p.hls){ try { p.hls.destroy(); } catch(e){} }
@@ -2009,16 +2140,21 @@ function attachSplitSource(paneId, src, tried){
     h.loadSource(url);
     h.attachMedia(v);
     h.on(Hls.Events.ERROR, function(ev, data){
-      if (data && data.fatal && !tried){
-        var next = (line === 'direct') ? 'proxy' : 'direct';
-        store.set('hg_line', next);
-        attachSplitSource(paneId, src, true);
+      if (data && data.fatal){
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR){
+          try { h.recoverMediaError(); return; } catch(e){}
+        }
+        if (!tried){
+          var next = (line === 'direct') ? 'proxy' : 'direct';
+          store.set('hg_line', next);
+          attachSplitSource(paneId, src, true);
+        }
       }
     });
-    v.play().catch(function(){});
+    safePlaySplit(paneId);
   } else {
     v.src = url;
-    v.play().catch(function(){});
+    safePlaySplit(paneId);
   }
 }
 function openSplitPick(paneId){
