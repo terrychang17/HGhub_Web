@@ -43,6 +43,7 @@ Endpoints (与部署版一致，2026-11-10 实测)
      全部带 Access-Control-Allow-Origin: *；只放行白名单域名
 """
 
+import html as _html
 import json
 import logging
 import os
@@ -309,6 +310,64 @@ def _fetch_missav_page(page_url: str, parsed):
     return status, body, parsed
 
 
+MISSAV_SORT_PATHS = {
+    "new": "new",
+    "today-hot": "today-hot",
+    "weekly-hot": "weekly-hot",
+    "monthly-hot": "monthly-hot",
+    "uncensored": "uncensored-leak",
+    "uncensored-leak": "uncensored-leak",
+}
+
+MISSAV_CARD_RE = re.compile(
+    r'<a[^>]+href="(https?://[^"]+?)"[^>]*>(?:(?!</a>)[\s\S]){0,1500}?'
+    r'data-src="(https?://[^"]+/cover-[a-z]\.(?:jpg|jpeg|webp))"(?:(?!</a>)[\s\S]){0,400}?'
+    r'alt="([^"]*)"',
+    re.IGNORECASE,
+)
+
+
+def _parse_missav_cards(html_text: str) -> list[dict]:
+    items = []
+    seen = set()
+    for url, cover, raw_title in MISSAV_CARD_RE.findall(html_text or ""):
+        u = _html.unescape(url).strip()
+        if u in seen:
+            continue
+        host = urllib.parse.urlparse(u).hostname or ""
+        if not _is_missav_page_host(host):
+            continue
+        seen.add(u)
+        code = (urllib.parse.urlparse(u).path.strip("/").split("/")[-1] or "").upper()
+        title = _html.unescape(raw_title).strip() or code
+        items.append({
+            "url": u,
+            "code": code,
+            "title": title,
+            "cover": _html.unescape(cover).strip(),
+        })
+    return items
+
+
+def fetch_missav_catalog(path: str, page: int = 1) -> dict:
+    page = max(1, int(page or 1))
+    base_host = MISSAV_FALLBACK_HOSTS[0] if MISSAV_FALLBACK_HOSTS else "missav.live"
+    url = f"https://{base_host}/{path.lstrip('/')}"
+    if page > 1 or "?" not in url:
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}page={page}"
+    parsed = urllib.parse.urlparse(url)
+    status, body, _ = _fetch_missav_page(url, parsed)
+    if status != 200:
+        raise RuntimeError(f"MissAV catalog returned HTTP {status}")
+    items = _parse_missav_cards(body.decode("utf-8", "replace"))
+    return {
+        "items": items,
+        "page": page,
+        "has_more": len(items) >= 12,
+    }
+
+
 def resolve_missav_stream(page_url: str) -> str:
     page_url = (page_url or "").strip()
     if _is_missav_token_url(page_url):
@@ -397,6 +456,41 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             url = (qs.get("url") or [""])[0]
             self._proxy(url)
+            return
+        if parsed.path == "/api/missav/list":
+            qs = urllib.parse.parse_qs(parsed.query)
+            sort = (qs.get("sort") or ["new"])[0].strip().lower()
+            route = MISSAV_SORT_PATHS.get(sort, "new")
+            try:
+                page = max(1, int((qs.get("page") or ["1"])[0]))
+            except ValueError:
+                page = 1
+            try:
+                data = fetch_missav_catalog(route, page)
+            except RuntimeError as exc:
+                log.warning("MissAV list failed (sort=%s page=%d): %s", route, page, exc)
+                self._json(502, {"status": 0, "msg": str(exc)})
+                return
+            self._json(200, {"status": 1, "data": data})
+            return
+        if parsed.path == "/api/missav/search":
+            qs = urllib.parse.parse_qs(parsed.query)
+            q = (qs.get("q") or [""])[0].strip()
+            if not q:
+                self._json(400, {"status": 0, "msg": "missing q"})
+                return
+            try:
+                page = max(1, int((qs.get("page") or ["1"])[0]))
+            except ValueError:
+                page = 1
+            try:
+                route = "search/" + urllib.parse.quote(q, safe="")
+                data = fetch_missav_catalog(route, page)
+            except RuntimeError as exc:
+                log.warning("MissAV search failed (q=%s page=%d): %s", q, page, exc)
+                self._json(502, {"status": 0, "msg": str(exc)})
+                return
+            self._json(200, {"status": 1, "data": data})
             return
         self._json(404, {"status": 0, "msg": "not found"})
 

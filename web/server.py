@@ -88,7 +88,8 @@ IMG_IV = b"97b60394abc2fbe1"
 # /proxy/img 只放行这几个图床域名，防止被当成任意代理滥用。
 IMG_HOSTS = {
     "pic.drleao.cn", "new.drleao.cn", "image.drleao.cn",
-    "new2.drleao.cn", "pic.aluxvl.cn", "pic.hfdqcn.cn", "pic.xafakw.cn", "huangguoai.com",
+    "new2.drleao.cn", "pic.aluxvl.cn", "pic.hfdqcn.cn", "pic.xafakw.cn",
+    "d.surrit.com", "huangguoai.com",
 }
 DYNAMIC_IMG_HOSTS = set()
 
@@ -490,6 +491,12 @@ class Handler(BaseHTTPRequestHandler):
                     if not chunk:
                         break
                     self.wfile.write(chunk)
+            return
+        if path in ("/api/missav/list", "/api/missav/search"):
+            target = PROXY_BASE + path
+            if parsed.query:
+                target += "?" + parsed.query
+            self._proxy_to(target)
             return
         if path.startswith("/api/up/"):
             rest = path[len("/api/up/"):]
