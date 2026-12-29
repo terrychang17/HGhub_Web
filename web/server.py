@@ -36,6 +36,7 @@ curl 不带 Referer 也能拉到同样的 200，只是内容是密文）。
   GET  /hls.min.js              -> web/hls.min.js（本地 hls.js，不再依赖 CDN）
   GET  /health                  -> {"status": "ok"}
   POST /api/play                -> 反代到 8080 播放代理 POST /api/play
+  POST /api/missav/play         -> 反代到 8080，解析雲端 MissAV HLS
   GET  /proxy/m3u8?url=...      -> 反代到 8080 /proxy/m3u8
   GET  /proxy/key?url=...       -> 反代到 8080 /proxy/key
   GET  /proxy/ts?url=...        -> 反代到 8080 /proxy/ts
@@ -518,10 +519,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path == "/api/play":
+        if parsed.path in ("/api/play", "/api/missav/play"):
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b"{}"
-            self._proxy_to(PROXY_BASE + "/api/play", data=body,
+            self._proxy_to(PROXY_BASE + parsed.path, data=body,
                            headers={"Content-Type": "application/json"})
             return
         if parsed.path == "/api/download":

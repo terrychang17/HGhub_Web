@@ -368,6 +368,10 @@ body.split-imm #view-split{height:100vh;height:100dvh}
     <input id="splitPickQ" placeholder="输入关键词搜索..." enterkeyhint="search">
     <button type="button" class="btn" onclick="searchSplitPick()">搜索</button>
   </div>
+  <div class="pick-search">
+    <input id="splitMissavUrl" placeholder="贴上 MissAV 页面网址 (https://missav.ai/...)" enterkeyhint="go">
+    <button type="button" class="btn ghost" onclick="playMissavInSplit()">解析播放</button>
+  </div>
   <div class="pick-grid" id="splitPickGrid"></div>
 </div>
 <div id="toast"></div>
@@ -1518,6 +1522,10 @@ function renderMe(){
     (hist.length ? hist.map(function(h){
       return '<div class="rankrow" data-id="' + h.id + '">' + coverImg(h.cover, '', h.title) + '<div><h4>' + esc(h.title || '') + '</h4><p>看到第 ' + (h.ep || 1) + ' 集 · ' + new Date(h.t).toLocaleString() + '</p></div></div>';
     }).join('') : '<p class="hint">还没有观看记录</p>') + '</div>';
+  html += '<div class="mebox"><h3>MissAV 链接播放</h3>' +
+    '<p class="hint">贴上 MissAV 影片页面网址（默认允许 missav.ai），解析后可直接播放或放入分屏。</p>' +
+    '<input id="meMissavUrl" placeholder="https://missav.ai/..." enterkeyhint="go">' +
+    '<div class="rowbtns"><button type="button" class="btn" id="btnMeMissavPlay">▶ 播放</button><button type="button" class="btn ghost" id="btnMeMissavSplit">◫ 放入分屏</button></div></div>';
   html += '<div class="mebox"><h3>设置</h3>' +
     '<label class="hint">播放线路</label>' +
     '<select id="lineSel"><option value="direct"' + (line === 'direct' ? ' selected' : '') + '>线路 1：直连 CDN（默认，最快）</option><option value="proxy"' + (line === 'proxy' ? ' selected' : '') + '>线路 2：8080 代理（备用）</option></select>' +
@@ -1567,6 +1575,19 @@ function renderMe(){
   if (ch) ch.onclick = function(){ store.set('hg_history', []); toast('已清空观看历史'); renderMe(); };
   var cf = $('#btnClearFav');
   if (cf) cf.onclick = function(){ store.set('hg_fav', []); toast('已清空收藏'); renderMe(); };
+  var mPlay = $('#btnMeMissavPlay');
+  if (mPlay) mPlay.onclick = function(){ playMissavSingle(($('#meMissavUrl') && $('#meMissavUrl').value) || ''); };
+  var mSplit = $('#btnMeMissavSplit');
+  if (mSplit) mSplit.onclick = function(){
+    var u = (($('#meMissavUrl') && $('#meMissavUrl').value) || '').trim();
+    if (!u){ toast('请输入 MissAV 网址'); return; }
+    showView('split');
+    var ids = findSplitLeafIds(splitTree);
+    var target = activeSplitPaneId || ids[0];
+    if (target) loadMissavIntoPane(target, u);
+  };
+  var mInp = $('#meMissavUrl');
+  if (mInp) mInp.addEventListener('keydown', function(e){ if (e.key === 'Enter') playMissavSingle(mInp.value); });
 }
 function showView(name){
   /* 1.2.0.5：同页再点先关弹窗再返回（1.2.0.6 改：弹窗开着时同页点导航也要先关弹窗）。
@@ -1692,6 +1713,33 @@ function goHome(){
   window.scrollTo(0, 0);
 }
 $('#btnLogoHome').onclick = goHome;
+/* Android 返回键交给网页处理：先关最上层 UI，再回到首页；首页返回 false 交给系统。 */
+window.HGhubHandleBack = function(){
+  var splitPick = $('#splitPickSheet');
+  if (splitPick && !splitPick.hidden){ closeSplitPick(); return true; }
+  var comments = $('#commentSheet');
+  if (comments && !comments.hidden){ closeComments(); return true; }
+  var share = $('#shareSheet');
+  if (share && !share.hidden){ closeShare(); return true; }
+  if (document.body.classList.contains('split-imm')){
+    toggleSplitImm(false);
+    return true;
+  }
+  var player = $('#player');
+  if (player && !player.hidden){
+    var playerPane = $('#playerPane');
+    if (playerPane && !playerPane.hidden){ showDetailPane(); renderEps(); }
+    else { closePlayer(); }
+    return true;
+  }
+  if (document.body.getAttribute('data-view') === 'split' && splitBrowseMode){
+    splitBrowseMode = false;
+    updateSplitBrowseBanner();
+    return true;
+  }
+  if (document.body.getAttribute('data-view') !== 'home'){ goHome(); return true; }
+  return false;
+};
 /* ===== 递归分屏多视窗播放 ===== */
 var splitSeq = 0;
 var splitTree = null;
@@ -1838,8 +1886,8 @@ function ensurePaneEl(id){
     else if (act === 'close') closeSplitPane(id);
     else if (act === 'pick') openSplitPick(id);
     else if (act === 'mute') toggleSplitMute(id);
-    else if (act === 'prev'){ var st = splitPanes[id]; if (st && st.videoId && st.ep > 1) loadSplitVideo(id, st.videoId, st.ep - 1); }
-    else if (act === 'next'){ var st = splitPanes[id]; if (st && st.videoId) loadSplitVideo(id, st.videoId, st.ep + 1); }
+    else if (act === 'prev'){ var st = splitPanes[id]; if (st && st.videoId && typeof st.videoId === 'number' && st.ep > 1) loadSplitVideo(id, st.videoId, st.ep - 1); }
+    else if (act === 'next'){ var st = splitPanes[id]; if (st && st.videoId && typeof st.videoId === 'number') loadSplitVideo(id, st.videoId, st.ep + 1); }
   });
   splitPaneEls[id] = el;
   return el;
@@ -2191,6 +2239,70 @@ async function searchSplitPick(){
   }
 }
 $('#splitPickQ').addEventListener('keydown', function(e){ if (e.key === 'Enter') searchSplitPick(); });
+var _missavIn = $('#splitMissavUrl');
+if (_missavIn) _missavIn.addEventListener('keydown', function(e){ if (e.key === 'Enter') playMissavInSplit(); });
+async function resolveMissavUrl(pageUrl){
+  pageUrl = (pageUrl || '').trim();
+  if (!pageUrl) throw new Error('请输入 MissAV 网址');
+  var r = await fetch('/api/missav/play', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({url: pageUrl})
+  });
+  var d = await r.json();
+  if (!r.ok || !d || !d.data || !d.data.streams || !d.data.streams.main){
+    throw new Error((d && (d.msg || d.error)) || ('HTTP ' + r.status));
+  }
+  return d.data.streams.main;
+}
+function missavLabel(pageUrl){
+  try {
+    var seg = (new URL(pageUrl).pathname || '').split('/').filter(Boolean).pop();
+    return seg ? ('MissAV · ' + seg) : 'MissAV';
+  } catch(e){ return 'MissAV'; }
+}
+async function loadMissavIntoPane(paneId, pageUrl){
+  var p = splitPanes[paneId];
+  ensurePaneEl(paneId);
+  if (!p) return;
+  p.videoId = pageUrl;
+  p.ep = 1;
+  p.title = missavLabel(pageUrl);
+  p.totalEps = 1;
+  updatePaneHeader(paneId);
+  toast('正在解析 MissAV...');
+  try {
+    var src = await resolveMissavUrl(pageUrl);
+    attachSplitSource(paneId, src, false);
+  } catch(e){
+    toast('MissAV 解析失败：' + (e.message || e));
+  }
+}
+function playMissavInSplit(){
+  var u = ($('#splitMissavUrl') && $('#splitMissavUrl').value || '').trim();
+  if (!u){ toast('请贴上 MissAV 影片网址'); return; }
+  var target = splitPickTargetId || activeSplitPaneId || (findSplitLeafIds(splitTree)[0] || null);
+  closeSplitPick();
+  if (target) loadMissavIntoPane(target, u);
+}
+async function playMissavSingle(pageUrl){
+  pageUrl = (pageUrl || '').trim();
+  if (!pageUrl){ toast('请贴上 MissAV 影片网址'); return; }
+  toast('正在解析 MissAV...');
+  try {
+    var src = await resolveMissavUrl(pageUrl);
+    curVideo = null; curDetail = null; curEp = 1;
+    curStreams = {main: src};
+    pauseAllSlideVideos(null); activeSlideId = null;
+    $('#player').hidden = false;
+    document.body.classList.add('modal-open');
+    showPlayerPane();
+    $('#pTitle').textContent = missavLabel(pageUrl);
+    setPlayerSource(src, false);
+  } catch(e){
+    toast('MissAV 解析失败：' + (e.message || e));
+  }
+}
 function sendToSplit(videoId, ep){
   if (!videoId) return;
   showView('split');

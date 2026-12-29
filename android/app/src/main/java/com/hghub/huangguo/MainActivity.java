@@ -564,8 +564,19 @@ public class MainActivity extends Activity {
             new WebChromeClient().onHideCustomView();
             return;
         }
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "(function(){try{return !!(window.HGhubHandleBack&&window.HGhubHandleBack());}catch(e){return false;}})();",
+                    value -> {
+                        if ("true".equals(value)) {
+                            return;
+                        }
+                        if (webView.canGoBack()) {
+                            webView.goBack();
+                        } else {
+                            MainActivity.super.onBackPressed();
+                        }
+                    });
             return;
         }
         super.onBackPressed();

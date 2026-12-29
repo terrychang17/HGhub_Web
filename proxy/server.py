@@ -34,6 +34,8 @@ Endpoints (与部署版一致，2026-11-10 实测)
   POST /api/play          {"id": 12, "ep": 1} -> 上游 playback 的完整响应
                              （含 data.streams / data.cdn / data.manifest_method，
                              原样返回，不拆包）
+  POST /api/missav/play   {"url": "https://missav.ai/..."} -> 還原雲端影片
+                             的 HLS 地址，並回傳 data.streams.main
   GET  /proxy/m3u8?url=<完整地址>  代理拉 HLS 清单
   GET  /proxy/key?url=<完整地址>   代理拉 AES-128 密钥（16 字节）
   GET  /proxy/ts?url=<完整地址>    代理拉 .ts 分片
@@ -75,6 +77,40 @@ ALLOWED_HOSTS = {
 ALLOWED_SUFFIXES = (".hzjvlo.cn", ".drleao.cn", ".bustvg.cn", ".hfdqcn.cn", ".xafakw.cn")
 DYNAMIC_HOSTS = set()
 
+# MissAV 頁面與 HLS 務必分開白名單。預設沿用參考專案的 missav.ai，
+# 也可透過環境變數加入鏡像網域，例如 MISSAV_DOMAINS=missav.ai,missav.com。
+MISSAV_PAGE_HOSTS = {
+    h.strip().lower().lstrip(".")
+    for h in os.environ.get(
+        "MISSAV_DOMAINS", "missav.ai,missav.ws,missav.live,missav.com,missav123.com"
+    ).split(",")
+    if h.strip()
+}
+MISSAV_FALLBACK_HOSTS = [
+    h.strip().lower().lstrip(".")
+    for h in os.environ.get("MISSAV_FALLBACK_DOMAINS", "missav.live").split(",")
+    if h.strip()
+]
+MISSAV_STREAM_HOST = os.environ.get("MISSAV_STREAM_HOST", "surrit.com").strip().lower().lstrip(".")
+
+# 只拒絕請求網址中出現的 token；MissAV 頁面回應裡的 token 仍需解析。
+MISSAV_TOKEN_URL_RE = re.compile(r"m3u8\|[^/\s]+?\|com\|surrit\|https\|video", re.IGNORECASE)
+
+
+def _is_missav_token_url(url: str) -> bool:
+    decoded = urllib.parse.unquote(url or "")
+    return bool(MISSAV_TOKEN_URL_RE.search(decoded))
+
+
+def _is_missav_page_host(host: str) -> bool:
+    host = (host or "").lower().rstrip(".")
+    return any(host == domain or host.endswith("." + domain) for domain in MISSAV_PAGE_HOSTS)
+
+
+def _is_missav_stream_host(host: str) -> bool:
+    host = (host or "").lower().rstrip(".")
+    return host == MISSAV_STREAM_HOST or host.endswith("." + MISSAV_STREAM_HOST)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -84,8 +120,9 @@ log = logging.getLogger("hghub-proxy")
 
 
 def _host_allowed(host: str) -> bool:
-    host = (host or "").lower()
-    return host in ALLOWED_HOSTS or host in DYNAMIC_HOSTS or host.endswith(ALLOWED_SUFFIXES)
+    host = (host or "").lower().rstrip(".")
+    return (_is_missav_stream_host(host) or host in ALLOWED_HOSTS
+            or host in DYNAMIC_HOSTS or host.endswith(ALLOWED_SUFFIXES))
 
 
 def _learn_hosts(text: str) -> None:
@@ -120,17 +157,206 @@ def _rewrite_m3u8(body: bytes, base_url: str) -> bytes:
     return ("\n".join(out) + ("\n" if text.endswith("\n") else "")).encode("utf-8")
 
 
+class _RedirectHostFilter(urllib.request.HTTPRedirectHandler):
+    """Replay redirects only when the destination host passes the same policy."""
+
+    def __init__(self, host_predicate):
+        self._host_predicate = host_predicate
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        destination = urllib.parse.urljoin(req.full_url, newurl)
+        host = urllib.parse.urlparse(destination).hostname or ""
+        if not self._host_predicate(host):
+            raise urllib.error.URLError("redirect host not allowed")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _fetch(url: str, data: bytes | None = None, headers: dict | None = None,
-           timeout: int = 20) -> tuple[int, bytes, str]:
+           timeout: int = 20, allowed_host=None) -> tuple[int, bytes, str]:
     req = urllib.request.Request(url, data=data, method="POST" if data is not None else "GET")
     req.add_header("User-Agent", USER_AGENT)
     for k, v in (headers or {}).items():
         req.add_header(k, v)
     try:
+        if allowed_host:
+            opener = urllib.request.build_opener(_RedirectHostFilter(allowed_host))
+            with opener.open(req, timeout=timeout) as resp:
+                return resp.status, resp.read(), resp.headers.get_content_type()
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, resp.read(), resp.headers.get_content_type()
     except urllib.error.HTTPError as e:
         return e.code, e.read(), "text/plain"
+    except urllib.error.URLError as e:
+        if "redirect host not allowed" in str(e.reason):
+            log.warning("Blocked redirect for %s: %s", url, e.reason)
+            return 403, b"redirect host not allowed", "text/plain"
+        log.warning("Upstream request failed for %s: %s", url, e.reason)
+        return 502, b"", "text/plain"
+    except (TimeoutError, OSError) as e:
+        log.warning("Upstream request error for %s: %s", url, e)
+        return 502, b"", "text/plain"
+
+
+def _base36(n: int) -> str:
+    chars = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if n < 36:
+        return chars[n]
+    out = []
+    while n:
+        n, r = divmod(n, 36)
+        out.append(chars[r])
+    return "".join(reversed(out))
+
+
+def _unpack_packer_source(html_text: str):
+    """Unpack Dean Edwards p,a,c,k,e,d block containing the MissAV playlist URL."""
+    pattern = re.compile(
+        r"\}\('([^']+)',\s*(\d+),\s*(\d+),\s*'([^']*)'\.split\('\|'\)",
+        re.DOTALL,
+    )
+    for m in pattern.finditer(html_text or ""):
+        payload, base_s, count_s, words_s = m.group(1), m.group(2), m.group(3), m.group(4)
+        if "surrit" not in words_s or "playlist" not in words_s:
+            continue
+        base = int(base_s)
+        count = int(count_s)
+        words = words_s.split("|")
+        mapping = {}
+        for i in range(count):
+            key = _base36(i) if base <= 36 else str(i)
+            mapping[key] = words[i] if i < len(words) and words[i] else key
+        unpacked = re.sub(r"\b[0-9a-zA-Z]+\b", lambda mm: mapping.get(mm.group(0), mm.group(0)), payload)
+        src_m = re.search(r"source\s*=\s*\\?'(https?://[^'\\]+/playlist\.m3u8)\\?'", unpacked)
+        if src_m:
+            return src_m.group(1)
+    return None
+
+
+def _extract_missav_uuid(html_text: str):
+    """還原參考專案 configs.py 中 m3u8|<五段 UUID>|com|surrit|https|video 的編碼。"""
+    match = re.search(
+        r"m3u8\|([a-f0-9|]+)\|com\|surrit\|https\|video",
+        html_text or "", re.IGNORECASE,
+    )
+    if not match:
+        return None
+    parts = match.group(1).split("|")
+    if len(parts) != 5 or any(not re.fullmatch(r"[a-f0-9]+", part, re.IGNORECASE) for part in parts):
+        return None
+    uuid = "-".join(reversed(parts)).lower()
+    if not re.fullmatch(
+        r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}", uuid
+    ):
+        return None
+    return uuid
+
+
+def _choose_missav_playlist(playlist_text: str, playlist_url: str):
+    """依照參考專案，選 BANDWIDTH 最大者；屬性順序與相對 URI 都要支援。"""
+    lines = [line.strip() for line in (playlist_text or "").splitlines()]
+    best_url = None
+    best_bandwidth = -1
+    for index, line in enumerate(lines):
+        if not line.startswith("#EXT-X-STREAM-INF:"):
+            continue
+        attrs = {
+            key.upper(): value
+            for key, value in re.findall(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)', line, re.IGNORECASE)
+        }
+        try:
+            bandwidth = int(attrs.get("BANDWIDTH", "0"))
+        except ValueError:
+            bandwidth = 0
+        uri = next((item for item in lines[index + 1:] if item and not item.startswith("#")), "")
+        if not uri:
+            continue
+        absolute = urllib.parse.urljoin(playlist_url, uri)
+        if not _is_missav_stream_host(urllib.parse.urlparse(absolute).hostname or ""):
+            continue
+        if bandwidth > best_bandwidth:
+            best_bandwidth = bandwidth
+            best_url = absolute
+    if best_url:
+        return best_url
+    # 少數頁面直接回傳媒體清單，而非多重畫質主清單。
+    if "#EXTINF:" in playlist_text or "#EXT-X-TARGETDURATION:" in playlist_text:
+        return playlist_url
+    return None
+
+
+def _fetch_missav_page(page_url: str, parsed):
+    """Fetch a MissAV video page; on HTTP 403, retry the same path on fallback mirrors."""
+    status, body, _ = _fetch(
+        page_url, timeout=25, allowed_host=_is_missav_page_host,
+    )
+    if status != 403:
+        return status, body, parsed
+
+    current_host = (parsed.hostname or "").lower().rstrip(".")
+    for fb_host in MISSAV_FALLBACK_HOSTS:
+        if fb_host == current_host or not _is_missav_page_host(fb_host):
+            continue
+        fb_url = urllib.parse.urlunparse(
+            (parsed.scheme, fb_host, parsed.path, parsed.params, parsed.query, "")
+        )
+        log.warning("MissAV page %s returned 403; trying mirror %s", current_host, fb_host)
+        fb_status, fb_body, _ = _fetch(
+            fb_url, timeout=25, allowed_host=_is_missav_page_host,
+        )
+        if fb_status == 200:
+            return fb_status, fb_body, urllib.parse.urlparse(fb_url)
+        status, body = fb_status, fb_body
+    return status, body, parsed
+
+
+def resolve_missav_stream(page_url: str) -> str:
+    page_url = (page_url or "").strip()
+    if _is_missav_token_url(page_url):
+        host = urllib.parse.urlparse(page_url).hostname or "unknown"
+        log.warning("Rejected MissAV stream token URL (host=%s)", host)
+        raise ValueError("MissAV stream token URLs are not allowed; use a video page URL")
+    parsed = urllib.parse.urlparse(page_url)
+    if parsed.scheme not in ("http", "https") or not _is_missav_page_host(parsed.hostname or ""):
+        log.warning("Rejected MissAV page URL (scheme=%s host=%s)", parsed.scheme, parsed.hostname or "")
+        raise ValueError(
+            f"only configured MissAV page URLs are allowed (got {parsed.hostname or 'invalid'}; "
+            f"allowed: {', '.join(sorted(MISSAV_PAGE_HOSTS))})"
+        )
+
+    status, body, active_parsed = _fetch_missav_page(page_url, parsed)
+    if status != 200:
+        raise RuntimeError(f"MissAV page returned HTTP {status}")
+    html_text = body.decode("utf-8", "replace")
+    origin = f"{active_parsed.scheme}://{active_parsed.netloc}"
+    stream_headers = {"Origin": origin, "Referer": origin + "/"}
+
+    playlist_url = _unpack_packer_source(html_text)
+    if playlist_url:
+        pl_host = urllib.parse.urlparse(playlist_url).hostname or ""
+        if not _is_missav_stream_host(pl_host):
+            playlist_url = None
+    if not playlist_url:
+        uuid = _extract_missav_uuid(html_text)
+        if not uuid:
+            raise RuntimeError("MissAV stream token not found")
+        playlist_url = f"https://c.{MISSAV_STREAM_HOST}/{uuid}/playlist.m3u8"
+
+    status, body, _ = _fetch(
+        playlist_url, headers=stream_headers, timeout=25, allowed_host=_is_missav_stream_host,
+    )
+    if status != 200 and playlist_url.startswith(f"https://c.{MISSAV_STREAM_HOST}/"):
+        alt_url = playlist_url.replace(f"https://c.{MISSAV_STREAM_HOST}/", f"https://{MISSAV_STREAM_HOST}/", 1)
+        status, body, _ = _fetch(
+            alt_url, headers=stream_headers, timeout=25, allowed_host=_is_missav_stream_host,
+        )
+        if status == 200:
+            playlist_url = alt_url
+    if status != 200:
+        raise RuntimeError(f"MissAV playlist returned HTTP {status}")
+    stream_url = _choose_missav_playlist(body.decode("utf-8", "replace"), playlist_url)
+    if not stream_url:
+        raise RuntimeError("MissAV playlist has no playable variants")
+    return stream_url
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -176,6 +402,34 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/missav/play":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                page_url = payload["url"]
+                if not isinstance(page_url, str):
+                    raise TypeError("url must be a string")
+            except Exception as exc:
+                self._json(400, {"status": 0, "msg": f"invalid body: {exc}"})
+                return
+            try:
+                stream_url = resolve_missav_stream(page_url)
+            except ValueError as exc:
+                self._json(400, {"status": 0, "msg": str(exc)})
+                return
+            except RuntimeError as exc:
+                log.warning("MissAV resolve failed for %s: %s", page_url, exc)
+                self._json(502, {"status": 0, "msg": str(exc)})
+                return
+            self._json(200, {
+                "status": 1,
+                "data": {
+                    "source": "missav",
+                    "streams": {"main": stream_url},
+                    "url": stream_url,
+                },
+            })
+            return
         if parsed.path != "/api/play":
             self._json(404, {"status": 0, "msg": "not found"})
             return
@@ -214,13 +468,18 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_allowed(host):
             self._json(403, {"status": 0, "msg": f"host not allowed: {host}"})
             return
-        status, body, ctype = _fetch(url, timeout=30)
+        req_headers = None
+        if _is_missav_stream_host(host):
+            req_headers = {"Origin": "https://missav.live", "Referer": "https://missav.live/"}
+        status, body, ctype = _fetch(url, headers=req_headers, timeout=30, allowed_host=_host_allowed)
         # 注意：清单地址后面带 ?auth_key=... 签名参数，要先去掉查询串再判断后缀。
         url_path = urllib.parse.urlsplit(url).path.lower()
         if url_path.endswith(".m3u8") or "mpegurl" in ctype or "x-mpegurl" in ctype:
             ctype = "application/vnd.apple.mpegurl"
             if status == 200:
-                _learn_hosts(body.decode("utf-8", "ignore"))
+                # surrit 清单只信任固定的 MissAV 串流白名单，不再從內容動態加入主機。
+                if not _is_missav_stream_host(host):
+                    _learn_hosts(body.decode("utf-8", "ignore"))
                 body = _rewrite_m3u8(body, url)
         elif url_path.endswith(".ts"):
             ctype = "video/MP2T"
